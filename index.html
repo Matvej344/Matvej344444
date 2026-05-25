@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Jump Gap — платформер</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      height: 100%;
+      overflow: hidden;
+      background: #1a1a2e;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #game-wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+    #hud {
+      flex-shrink: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 16px;
+      color: #eee;
+      background: #16213e;
+      border-bottom: 2px solid #0f3460;
+    }
+    #score { font-size: 1.25rem; font-weight: 700; }
+    #hint { font-size: 0.75rem; opacity: 0.7; }
+    #canvas {
+      flex: 1;
+      width: 100%;
+      display: block;
+      background: linear-gradient(180deg, #87ceeb 0%, #e0f4ff 55%, #2d6a4f 55%, #40916c 100%);
+    }
+    #controls {
+      flex-shrink: 0;
+      padding: 16px;
+      background: #16213e;
+    }
+    #jump-btn {
+      width: 100%;
+      height: 72px;
+      border: none;
+      border-radius: 16px;
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: #fff;
+      background: linear-gradient(180deg, #e94560, #c73e54);
+      box-shadow: 0 4px 0 #9a2f42;
+      transition: transform 0.05s, box-shadow 0.05s;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    #jump-btn:active, #jump-btn.charging {
+      transform: translateY(4px);
+      box-shadow: 0 0 0 #9a2f42;
+    }
+    #charge-bar-wrap {
+      height: 8px;
+      background: #0f3460;
+      border-radius: 4px;
+      margin-bottom: 10px;
+      overflow: hidden;
+    }
+    #charge-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #ffd93d, #ff6b35);
+      border-radius: 4px;
+      transition: width 0.05s linear;
+    }
+    #overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.75);
+      color: #fff;
+      z-index: 10;
+      padding: 24px;
+      text-align: center;
+    }
+    #overlay.visible { display: flex; }
+    #overlay h2 { font-size: 1.75rem; margin-bottom: 8px; }
+    #overlay .final-score {
+      font-size: 2.5rem;
+      font-weight: 800;
+      color: #ffd93d;
+      margin: 16px 0;
+    }
+    #restart-btn {
+      margin-top: 20px;
+      padding: 14px 32px;
+      font-size: 1rem;
+      font-weight: 700;
+      border: none;
+      border-radius: 12px;
+      background: #40916c;
+      color: #fff;
+      cursor: pointer;
+    }
+    #start-screen {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(22, 33, 62, 0.92);
+      color: #fff;
+      z-index: 11;
+      padding: 24px;
+      text-align: center;
+    }
+    #start-screen.hidden { display: none; }
+    #start-screen h1 { font-size: 1.5rem; margin-bottom: 12px; }
+    #start-screen p { opacity: 0.85; line-height: 1.5; margin-bottom: 20px; max-width: 320px; }
+    #play-btn {
+      padding: 14px 40px;
+      font-size: 1.1rem;
+      font-weight: 700;
+      border: none;
+      border-radius: 12px;
+      background: #e94560;
+      color: #fff;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-wrap">
+    <div id="hud">
+      <span id="score">Очки: 0</span>
+      <span id="hint">Зажми кнопку — дальше прыжок</span>
+    </div>
+    <canvas id="canvas"></canvas>
+    <div id="controls">
+      <div id="charge-bar-wrap"><div id="charge-bar"></div></div>
+      <button type="button" id="jump-btn">ЗАЖМИ ДЛЯ ПРЫЖКА</button>
+    </div>
+
+    <div id="start-screen">
+      <h1>Jump Gap</h1>
+      <p>Герой двигается только прыжками. Зажимай кнопку: чем дольше — тем дальше полетишь. Перепрыгивай пропасти и набирай очки!</p>
+      <button type="button" id="play-btn">Играть</button>
+    </div>
+
+    <div id="overlay">
+      <h2>Провал!</h2>
+      <p>Ты перепрыгнул пропастей:</p>
+      <div class="final-score" id="final-score">0</div>
+      <button type="button" id="restart-btn">Играть снова</button>
+    </div>
+  </div>
+
+  <script>
+    // ——— Telegram Mini App ———
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.themeParams?.bg_color) {
+        document.body.style.background = tg.themeParams.bg_color;
+      }
+    }
+
+    // ——— DOM ———
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const scoreEl = document.getElementById("score");
+    const chargeBar = document.getElementById("charge-bar");
+    const jumpBtn = document.getElementById("jump-btn");
+    const overlay = document.getElementById("overlay");
+    const finalScoreEl = document.getElementById("final-score");
+    const restartBtn = document.getElementById("restart-btn");
+    const startScreen = document.getElementById("start-screen");
+    const playBtn = document.getElementById("play-btn");
+
+    // ——— Константы игры ———
+    const GRAVITY = 0.55;
+    const MAX_CHARGE_MS = 1200;
+    const MIN_JUMP_VX = 4;
+    const MAX_JUMP_VX = 14;
+    const JUMP_VY = -11;
+    const PLAYER_R = 14;
+    const PLATFORM_H = 24;
+    const GROUND_Y_RATIO = 0.72;
+
+    let W, H, groundY;
+    let platforms = [];
+    let player = {};
+    let cameraX = 0;
+    let score = 0;
+    let lastPlatformIndex = 0;
+    let charging = false;
+    let chargeStart = 0;
+    let gameState = "menu"; // menu | playing | dead
+    let animId = null;
+
+    function resize() {
+      const wrap = document.getElementById("game-wrap");
+      const hud = document.getElementById("hud");
+      const controls = document.getElementById("controls");
+      W = canvas.width = wrap.clientWidth;
+      H = canvas.height = wrap.clientHeight - hud.offsetHeight - controls.offsetHeight;
+      groundY = H * GROUND_Y_RATIO;
+    }
+
+    function resetGame() {
+      score = 0;
+      lastPlatformIndex = 0;
+      cameraX = 0;
+      scoreEl.textContent = "Очки: 0";
+      chargeBar.style.width = "0%";
+
+      platforms = [
+        { x: 80, y: groundY - PLATFORM_H, w: 120, h: PLATFORM_H }
+      ];
+      generatePlatformsUntil(2000);
+
+      player = {
+        x: platforms[0].x + 40,
+        y: platforms[0].y - PLAYER_R,
+        vx: 0,
+        vy: 0,
+        onGround: true,
+        jumping: false
+      };
+    }
+
+    function randomBetween(a, b) {
+      return a + Math.random() * (b - a);
+    }
+
+    function generatePlatformsUntil(targetX) {
+      let last = platforms[platforms.length - 1];
+      while (last.x + last.w < targetX) {
+        const gap = randomBetween(70, 160);
+        const pw = randomBetween(80, 140);
+        const x = last.x + last.w + gap;
+        const y = groundY - PLATFORM_H;
+        platforms.push({ x, y, w: pw, h: PLATFORM_H });
+        last = platforms[platforms.length - 1];
+      }
+    }
+
+    function getChargeRatio() {
+      if (!charging) return 0;
+      const elapsed = Math.min(Date.now() - chargeStart, MAX_CHARGE_MS);
+      return elapsed / MAX_CHARGE_MS;
+    }
+
+    function startCharge() {
+      if (gameState !== "playing" || !player.onGround || player.jumping) return;
+      charging = true;
+      chargeStart = Date.now();
+      jumpBtn.classList.add("charging");
+    }
+
+    function releaseCharge() {
+      if (!charging || gameState !== "playing") return;
+      const ratio = getChargeRatio();
+      charging = false;
+      jumpBtn.classList.remove("charging");
+      chargeBar.style.width = "0%";
+
+      if (!player.onGround) return;
+
+      const vx = MIN_JUMP_VX + (MAX_JUMP_VX - MIN_JUMP_VX) * ratio;
+      player.vx = vx;
+      player.vy = JUMP_VY;
+      player.onGround = false;
+      player.jumping = true;
+    }
+
+    function updateChargeBar() {
+      if (!charging) return;
+      chargeBar.style.width = (getChargeRatio() * 100) + "%";
+    }
+
+    function platformTop(p) {
+      return p.y;
+    }
+
+    function checkLanding() {
+      const footY = player.y + PLAYER_R;
+      const prevIndex = lastPlatformIndex;
+
+      for (let i = 0; i < platforms.length; i++) {
+        const p = platforms[i];
+        if (
+          player.vy >= 0 &&
+          footY >= platformTop(p) - 2 &&
+          footY <= platformTop(p) + 12 &&
+          player.x + PLAYER_R > p.x &&
+          player.x - PLAYER_R < p.x + p.w
+        ) {
+          player.y = platformTop(p) - PLAYER_R;
+          player.vy = 0;
+          player.vx = 0;
+          player.onGround = true;
+          player.jumping = false;
+
+          if (i > lastPlatformIndex) {
+            score += i - lastPlatformIndex;
+            lastPlatformIndex = i;
+            scoreEl.textContent = "Очки: " + score;
+          }
+          return;
+        }
+      }
+
+      if (footY > groundY + 80) {
+        gameOver();
+      }
+    }
+
+    function gameOver() {
+      gameState = "dead";
+      charging = false;
+      jumpBtn.classList.remove("charging");
+      finalScoreEl.textContent = String(score);
+      overlay.classList.add("visible");
+
+      if (tg?.HapticFeedback) {
+        tg.HapticFeedback.notificationOccurred("error");
+      }
+    }
+
+    function update() {
+      if (gameState !== "playing") return;
+
+      updateChargeBar();
+
+      if (!player.onGround) {
+        player.vy += GRAVITY;
+        player.x += player.vx;
+        player.y += player.vy;
+        checkLanding();
+      }
+
+      const targetCam = player.x - W * 0.35;
+      cameraX += (targetCam - cameraX) * 0.08;
+      if (cameraX < 0) cameraX = 0;
+
+      generatePlatformsUntil(cameraX + W + 400);
+
+      platforms = platforms.filter((p) => p.x + p.w > cameraX - 200);
+    }
+
+    function drawPlatform(p) {
+      const sx = p.x - cameraX;
+      const grad = ctx.createLinearGradient(sx, p.y, sx, p.y + p.h);
+      grad.addColorStop(0, "#52b788");
+      grad.addColorStop(1, "#2d6a4f");
+      ctx.fillStyle = grad;
+      ctx.fillRect(sx, p.y, p.w, p.h);
+      ctx.fillStyle = "#1b4332";
+      ctx.fillRect(sx, p.y, p.w, 4);
+    }
+
+    function drawPlayer() {
+      const sx = player.x - cameraX;
+      const sy = player.y;
+      ctx.beginPath();
+      ctx.arc(sx, sy, PLAYER_R, 0, Math.PI * 2);
+      ctx.fillStyle = "#e94560";
+      ctx.fill();
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      ctx.arc(sx + 5, sy - 4, 4, 0, Math.PI * 2);
+      ctx.arc(sx - 5, sy - 4, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+
+      ctx.fillStyle = "#40916c";
+      ctx.fillRect(0, groundY, W, H - groundY);
+
+      for (const p of platforms) {
+        if (p.x + p.w < cameraX - 50 || p.x > cameraX + W + 50) continue;
+        drawPlatform(p);
+      }
+
+      if (gameState === "playing" || gameState === "dead") {
+        drawPlayer();
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      animId = requestAnimationFrame(loop);
+    }
+
+    function startPlaying() {
+      startScreen.classList.add("hidden");
+      overlay.classList.remove("visible");
+      gameState = "playing";
+      resetGame();
+    }
+
+    // ——— События ———
+    jumpBtn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      startCharge();
+    });
+    jumpBtn.addEventListener("pointerup", releaseCharge);
+    jumpBtn.addEventListener("pointerleave", releaseCharge);
+    jumpBtn.addEventListener("pointercancel", releaseCharge);
+
+    playBtn.addEventListener("click", startPlaying);
+    restartBtn.addEventListener("click", startPlaying);
+
+    window.addEventListener("resize", resize);
+
+    resize();
+    loop();
+  </script>
+</body>
+</html>
